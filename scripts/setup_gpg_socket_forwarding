@@ -35,6 +35,9 @@ LOCAL_CONSOLE_SSH_SOCK=${HOME}/.ssh/local_agent_sock
 REMOTE_CONSOLE_SSH_SOCK=${HOME}/.ssh/local_agent_sock
 REMOTE_FORWARDED_SSH_SOCK=${FORWARDED_SOCKET_DIR}/ssh_socket
 
+REMOTE_SERVICE_NAME=gnupg-${HOSTNAME}-socketdir.service
+REMOTE_SERVICE_FILE=${REMOTE_HOME}/.config/systemd/user/${REMOTE_SERVICE_NAME}
+
 # Tweak some remote sshd settings if needed (and we have sudo)
 # These changes are needed for two optional "nice to have" features:
 # 1) Automatically clean up an old agent after a broken connection
@@ -64,6 +67,28 @@ if (! $SSH grep -q "'^Match User ${USER}$'" /etc/ssh/sshd_config) \
         && sudo systemctl restart sshd.service \
         "'
     $SSH rm sshd_config_addition
+fi
+
+# Make sure that the GPG socket is recreated on each reboot
+if  ! $SSH test -f ${REMOTE_SERVICE_FILE}; then
+    $SSH_WITH_TERMINAL sudo loginctl enable-linger "$USER"
+
+    $SSH mkdir -p $(dirname ${REMOTE_SERVICE_FILE})
+    cat <<- EOF | $SSH tee ${REMOTE_SERVICE_FILE}
+        [Unit]
+        Description=Create GnuPG socket directory for ${HOSTNAME}
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/bin/gpgconf --homedir ${FORWARDED_SOCKET_DIR} --create-socketdir
+
+        [Install]
+        WantedBy=default.target
+		EOF
+
+    $SSH systemctl --user daemon-reload
+    $SSH systemctl --user enable --now ${REMOTE_SERVICE_NAME}
 fi
 
 # Ensure that the local machine keeps a link to the current SSH_AUTH_SOCK that
